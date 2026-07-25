@@ -49,6 +49,14 @@
   gap: 4px;
 }
 
+/* The shared focus ring is orange drawn flush against these pills' orange
+   border, so it reads as a slightly thicker edge rather than a ring. Offsetting
+   it matters most here: the team menu is 15 pills to tab through. */
+.news-controls .leaders-tab:focus-visible,
+.load-more-row .leaders-tab:focus-visible {
+  outline-offset: 2px;
+}
+
 .news-team-emoji {
   font-size: 13px;
   line-height: 1;
@@ -60,16 +68,25 @@
 .news-list {
   max-height: 250px;
   /* `scroll` rather than `auto` so the track is always reserved on the right,
-     instead of appearing only mid-drag. */
+     instead of appearing only mid-drag.
+     No overscroll-behavior here: `scroll` makes this a scroll container even
+     when a team filter leaves too few rows to scroll, and `contain` on a box
+     with no scrollable overflow blocks the wheel/swipe from reaching the page. */
   overflow-y: scroll;
-  scrollbar-gutter: stable;
-  overscroll-behavior: contain;
+  /* Standard properties, supported by Firefox, Chromium 121+ and Safari 18.2+.
+     Naming an explicit scrollbar-color is what opts modern engines out of the
+     invisible overlay bar, so these carry the requirement on their own. */
+  scrollbar-width: thin;
+  scrollbar-color: #c3c3ca transparent;
 }
 
-/* Chromium/Safari: defining ::-webkit-scrollbar opts out of overlay scrollbars
-   and gives a slim always-visible track. `scrollbar-width` is deliberately NOT
-   set at this level — Chrome ignores these pseudo-elements whenever the standard
-   property is present, which is what silently made the bar an invisible overlay. */
+:root[data-theme='dark'] .news-list {
+  scrollbar-color: #444956 transparent;
+}
+
+/* Legacy fallback for engines predating the standard properties above (Chromium
+   <121, Safari <18.2). Newer engines ignore these in favour of scrollbar-width/
+   -color, which is now the correct outcome rather than the bug it once was. */
 .news-list::-webkit-scrollbar {
   width: 10px;
 }
@@ -80,8 +97,9 @@
 
 /* Literal colors, not var() tokens: Chromium has long-standing bugs resolving
    custom properties inside ::-webkit-scrollbar-* pseudo-elements, and a failed
-   var() here silently yields no background — i.e. an invisible thumb. The values
-   below match --text-muted closely enough in each theme. */
+   var() there silently yields no background — i.e. an invisible thumb. These are
+   the same values as scrollbar-color above, picked to sit against --surface in
+   each theme at roughly the contrast native platform scrollbars use. */
 .news-list::-webkit-scrollbar-thumb {
   background: #c3c3ca;
   border-radius: 5px;
@@ -99,15 +117,6 @@
   background: #6b7080;
 }
 
-/* Firefox has no ::-webkit-scrollbar, so it gets the standard properties here
-   where they can't suppress the Chromium styling above. */
-@supports (-moz-appearance: none) {
-  .news-list {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
-  }
-}
-
 /* thumbnail | text | open-link icon. minmax(0, 1fr) is what lets the middle
    column shrink far enough for text-overflow to kick in. */
 .news-row {
@@ -116,12 +125,14 @@
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
 }
 
-/* No trailing rule directly above the footer. */
-.news-row:last-child {
-  border-bottom: none;
+/* Separator between rows only — no trailing rule directly above the footer.
+   Driven off :not(:last-child) rather than clearing it on :last-child, because
+   when the Load More pill is present IT is the last child, so the old rule
+   matched nothing and the final row kept a dangling border. */
+.news-row:not(:last-child) {
+  border-bottom: 1px solid var(--border);
 }
 
 .news-thumb {
@@ -169,9 +180,14 @@
   line-height: 1.35;
 }
 
-/* Opens the story on the source site in a new tab. */
+/* Opens the story on the source site in a new tab. This icon is the only way to
+   open a story, so it stretches to the full row height: the 18px glyph alone
+   gave a 28x18 hit box, under the 24x24 WCAG minimum and an easy mis-tap into
+   the scrollbar gutter beside it. Stretching costs no layout — row height is
+   set by the 48px thumbnail. */
 .news-open {
   display: flex;
+  align-self: stretch;
   align-items: center;
   justify-content: center;
   color: var(--text-muted);

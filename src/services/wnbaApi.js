@@ -26,13 +26,18 @@ const STANDINGS_ENDPOINT_CANDIDATES = [
   '/standings?year={Y}',
 ];
 
-// Candidate news endpoints, confirmed path first. {N} is replaced with how many
-// stories to pull. The rest stay as fallbacks in case the path is versioned.
-const NEWS_ENDPOINT_CANDIDATES = [
-  '/wnba-news?limit={N}',
-  '/wnbanews?limit={N}',
-  '/news?limit={N}',
-];
+// The news path, confirmed against the RapidAPI dashboard. {N} is replaced with
+// how many stories to pull.
+//
+// Deliberately a single candidate. The guessed fallbacks that used to sit here
+// were insurance against an unknown path, but they created a worse failure than
+// the one they guarded: extractArticles can only check that a payload is
+// story-shaped, not that it is WNBA news, so any fallback returning a plausible
+// array would be accepted AND cached in localStorage — and since the cached
+// template is always tried first and only demoted on an error, a wrong-but-
+// working endpoint would be preferred forever, surviving the real path's
+// recovery. With one candidate a path change surfaces as a clear error instead.
+const NEWS_ENDPOINT_CANDIDATES = ['/wnba-news?limit={N}'];
 
 // Once we discover which endpoint template works, remember it so future loads
 // hit the API exactly once instead of re-probing every candidate. This caches
@@ -512,18 +517,21 @@ export async function fetchLeagueNews() {
     failPrefix: 'Could not load league news.',
   });
 
-  // Normalize, drop unusable items, and de-dupe by link (the feed occasionally
-  // repeats a story). Ordering newest-first is the only thing computed here —
-  // every displayed value is read straight from the API.
+  // Normalize and drop unusable items. Ordering newest-first is the only thing
+  // computed here — every displayed value is read straight from the API.
+  const normalized = articles.map(normalizeStory).filter(Boolean);
+
+  // Sort BEFORE de-duping: the feed occasionally repeats a link, and its order
+  // isn't chronological, so de-duping first would keep whichever copy happened
+  // to be listed first rather than the most recently updated one.
+  normalized.sort(byPublishedDesc);
+
   const seen = new Set();
-  const stories = [];
-  for (const item of articles) {
-    const story = normalizeStory(item);
-    if (!story || seen.has(story.id)) continue;
+  const stories = normalized.filter(story => {
+    if (seen.has(story.id)) return false;
     seen.add(story.id);
-    stories.push(story);
-  }
-  stories.sort(byPublishedDesc);
+    return true;
+  });
 
   return {
     stories,
@@ -554,7 +562,11 @@ function extractArticles(data) {
     : Array.isArray(data?.articles)
       ? data.articles
       : null;
-  if (!list || list.length === 0) return null;
+  if (!list) return null;
+  // An empty feed is a valid answer on a quiet news day, not a wrong endpoint.
+  // Rejecting it would make probeEndpoints clear the cached path and surface an
+  // error, when the module has a "No stories available" state for exactly this.
+  if (list.length === 0) return list;
   return list.some(item => item?.headline && item?.link) ? list : null;
 }
 
@@ -606,14 +618,32 @@ function buildThumbnailUrl(images) {
 
   const chosen = pickImageUrl(urls);
 
-  // Already a resize-service URL — leave it alone rather than double-wrapping.
-  if (chosen.includes('/combiner/i?')) return chosen;
+  // Already a resize-service URL — don't double-wrap it, but do re-assert our
+  // width, since these arrive carrying the source's own (e.g. &w=1296).
+  if (chosen.includes('/combiner/i?')) return `${chosen}&w=${THUMB_WIDTH}`;
 
-  if (chosen.startsWith(ESPN_CDN_ORIGIN)) {
-    const path = chosen.slice(ESPN_CDN_ORIGIN.length);
-    return `${ESPN_CDN_ORIGIN}/combiner/i?img=${path}&w=${THUMB_WIDTH}`;
-  }
+  const path = cdnPath(chosen);
+  if (path) return `${ESPN_CDN_ORIGIN}/combiner/i?img=${encodeImgPath(path)}&w=${THUMB_WIDTH}`;
   return chosen;
+}
+
+// The path of a photo-CDN URL, or null if it isn't on that host. Matched by
+// pattern rather than a plain prefix test because the feed is inconsistent about
+// protocol — both game-recap links in the sample are plain http:// — and
+// protocol-relative URLs are common on ESPN. Missing those meant skipping the
+// resize service, and on an https:// dashboard an http:// image is blocked
+// outright as mixed content.
+function cdnPath(url) {
+  const match = url.match(/^(?:https?:)?\/\/a\.espncdn\.com(\/.*)$/);
+  return match ? match[1] : null;
+}
+
+// Escape only what would break the query string. `/` is deliberately left raw:
+// that's the form ESPN's own combiner URLs use. Stitcher paths carry a
+// `?templateId=...` which would otherwise split the img param in two and yield
+// a request the combiner can't resolve.
+function encodeImgPath(path) {
+  return path.replace(/[?#&%\s]/g, char => encodeURIComponent(char));
 }
 
 // Choose which of a story's images to show. Items carry very different image
@@ -621,18 +651,24 @@ function buildThumbnailUrl(images) {
 // game recaps only ESPN's "stitcher" template art in a dozen variants — the
 // first of which is an Apple Watch face that reads as a tiny crop in a list row.
 function pickImageUrl(urls) {
+  // Drop watch faces up front so no later branch can select one. This filter
+  // used to sit in the last branch, where the photo-CDN check short-circuited
+  // past it — so a story whose template art happened to be CDN-hosted would
+  // pick the Apple Watch crop the guard exists to avoid.
+  const withoutWatch = urls.filter(url => !url.includes('applewatch'));
+  const candidates = withoutWatch.length ? withoutWatch : urls;
+
   // A real editorial photo is always the best thumbnail.
-  const photo = urls.find(url => url.includes('/photo/'));
+  const photo = candidates.find(url => url.includes('/photo/'));
   if (photo) return photo;
 
   // Anything else on the photo CDN (the video/motion still) can still go
   // through the resize service, so prefer it over templated art.
-  const onPhotoCdn = urls.find(url => url.startsWith(ESPN_CDN_ORIGIN));
+  const onPhotoCdn = candidates.find(url => cdnPath(url));
   if (onPhotoCdn) return onPhotoCdn;
 
-  // Template art only: take the standard 16x9 variant, never a watch face.
-  const usable = urls.filter(url => !url.includes('applewatch'));
-  return usable.find(url => url.includes('16x9')) || usable[0] || urls[0];
+  // Template art only: take the standard 16x9 variant.
+  return candidates.find(url => url.includes('16x9')) || candidates[0];
 }
 
 // Canonical acronyms of every WNBA team the story is tagged with, in the order

@@ -200,7 +200,7 @@ export default function LeagueNews() {
 function NewsRow({ story }) {
   return (
     <div className="news-row">
-      <NewsThumbnail url={story.thumbnailUrl} headline={story.headline} />
+      <NewsThumbnail url={story.thumbnailUrl} />
 
       <div className="news-text">
         <div className="news-headline">{story.headline}</div>
@@ -223,14 +223,17 @@ function NewsRow({ story }) {
 // The story's image, sized by the CDN's resize service. Falls back to a 📰 tile
 // when the story has no image or the image fails to load, so every row keeps the
 // same height and the columns stay aligned down the list.
-function NewsThumbnail({ url, headline }) {
+function NewsThumbnail({ url }) {
   const [failed, setFailed] = useState(false);
   const showImage = url && !failed;
 
+  // Both forms are decorative: the headline sits immediately beside them and the
+  // link already announces it. Naming them made a screen reader read each
+  // headline a third time, or say "No image available" before every row.
   if (!showImage) {
     return (
-      <div className="news-thumb news-thumb-fallback" role="img" aria-label="No image available">
-        <span aria-hidden="true">📰</span>
+      <div className="news-thumb news-thumb-fallback" aria-hidden="true">
+        <span>📰</span>
       </div>
     );
   }
@@ -239,7 +242,7 @@ function NewsThumbnail({ url, headline }) {
     <img
       className="news-thumb"
       src={url}
-      alt={headline}
+      alt=""
       loading="lazy"
       onError={() => setFailed(true)}
     />
