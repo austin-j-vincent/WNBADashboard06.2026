@@ -26,11 +26,12 @@ const STANDINGS_ENDPOINT_CANDIDATES = [
   '/standings?year={Y}',
 ];
 
-// Candidate news endpoints. {N} is replaced with how many stories to pull.
+// Candidate news endpoints, confirmed path first. {N} is replaced with how many
+// stories to pull. The rest stay as fallbacks in case the path is versioned.
 const NEWS_ENDPOINT_CANDIDATES = [
+  '/wnba-news?limit={N}',
   '/wnbanews?limit={N}',
   '/news?limit={N}',
-  '/wnba-news?limit={N}',
 ];
 
 // Once we discover which endpoint template works, remember it so future loads
