@@ -26,12 +26,20 @@ const STANDINGS_ENDPOINT_CANDIDATES = [
   '/standings?year={Y}',
 ];
 
+// Candidate news endpoints. {N} is replaced with how many stories to pull.
+const NEWS_ENDPOINT_CANDIDATES = [
+  '/wnbanews?limit={N}',
+  '/news?limit={N}',
+  '/wnba-news?limit={N}',
+];
+
 // Once we discover which endpoint template works, remember it so future loads
 // hit the API exactly once instead of re-probing every candidate. This caches
 // the *endpoint path only* — never game/standings data — so integrity is kept.
 // Each feed (games, standings) uses its own localStorage key.
 const GAMES_ENDPOINT_KEY = 'wnba_working_endpoint';
 const STANDINGS_ENDPOINT_KEY = 'wnba_working_standings_endpoint';
+const NEWS_ENDPOINT_KEY = 'wnba_working_news_endpoint';
 
 function getWorkingEndpoint(key) {
   try {
@@ -477,6 +485,175 @@ function buildLeaderTeam(athlete) {
     colors: TEAM_COLORS[resolved.acronym] || DEFAULT_COLORS,
   };
 }
+
+// ===== League News =====
+// Fetches recent WNBA stories. The feed is a rolling window of recent news, so
+// we pull one deep pool per load and let the UI page (20 at a time) and filter
+// by team entirely client-side — that keeps the module to a single RapidAPI
+// request per load/refresh no matter how many times "Load More" is pressed.
+const NEWS_POOL_SIZE = 150;
+
+// ESPN serves its images from this CDN, which also hosts a resize service.
+const ESPN_CDN_ORIGIN = 'https://a.espncdn.com';
+// Thumbnails render at 72x48 CSS px; 200 covers high-DPI displays.
+const THUMB_WIDTH = 200;
+
+export async function fetchLeagueNews() {
+  if (!API_KEY) {
+    throw new Error('RapidAPI key not configured. Add VITE_RAPIDAPI_KEY.');
+  }
+
+  const articles = await probeEndpoints({
+    cacheKey: NEWS_ENDPOINT_KEY,
+    allCandidates: NEWS_ENDPOINT_CANDIDATES,
+    fillTemplate: t => t.replace('{N}', String(NEWS_POOL_SIZE)),
+    extract: extractArticles,
+    failPrefix: 'Could not load league news.',
+  });
+
+  // Normalize, drop unusable items, and de-dupe by link (the feed occasionally
+  // repeats a story). Ordering newest-first is the only thing computed here —
+  // every displayed value is read straight from the API.
+  const seen = new Set();
+  const stories = [];
+  for (const item of articles) {
+    const story = normalizeStory(item);
+    if (!story || seen.has(story.id)) continue;
+    seen.add(story.id);
+    stories.push(story);
+  }
+  stories.sort(byPublishedDesc);
+
+  return {
+    stories,
+    fetchedAt: new Date().toISOString(),
+    source: 'wnba-api (ESPN)',
+  };
+}
+
+// Newest first; entries with a missing/unparseable date sort last rather than
+// jumping to the top of the list.
+function byPublishedDesc(a, b) {
+  const ta = Date.parse(a.published);
+  const tb = Date.parse(b.published);
+  if (Number.isNaN(ta) && Number.isNaN(tb)) return 0;
+  if (Number.isNaN(ta)) return 1;
+  if (Number.isNaN(tb)) return -1;
+  return tb - ta;
+}
+
+// Returns the story array from a news payload, or null if the response doesn't
+// look like news. The API returns a bare array; `{ articles: [...] }` is
+// accepted as a defensive variant. Requiring at least one recognizable story
+// means a wrong-but-valid endpoint (e.g. a scoreboard) is rejected so probing
+// continues to the next candidate.
+function extractArticles(data) {
+  const list = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.articles)
+      ? data.articles
+      : null;
+  if (!list || list.length === 0) return null;
+  return list.some(item => item?.headline && item?.link) ? list : null;
+}
+
+// Normalize one story. Returns null unless it has the two fields the row can't
+// render without (a headline to show and a link to open).
+function normalizeStory(item) {
+  const headline = typeof item?.headline === 'string' ? item.headline.trim() : '';
+  const link = typeof item?.link === 'string' ? item.link.trim() : '';
+  if (!headline || !link) return null;
+
+  return {
+    // The link is unique per story, so it doubles as the React key.
+    id: link,
+    headline,
+    description: typeof item.description === 'string' ? item.description.trim() : '',
+    link,
+    published: item.published || item.lastModified || null,
+    // Video clips live under /video/ on espn.com; everything else (feature
+    // stories, game recaps) is an article.
+    isVideo: link.includes('/video/'),
+    thumbnailUrl: buildThumbnailUrl(item.images),
+    teams: extractStoryTeams(item.categories),
+  };
+}
+
+// Pick a thumbnail and normalize its size. The feed's raw photos arrive in
+// several native sizes (600x400 3:2, 1296x729 16:9, ...), so rather than pick
+// between them we route the path through ESPN's own resize service to get a
+// consistent width regardless of the source image.
+function buildThumbnailUrl(images) {
+  if (!Array.isArray(images)) return null;
+
+  const urls = images
+    .map(img => (typeof img === 'string' ? img : img?.url || img?.href))
+    .filter(url => typeof url === 'string' && url);
+  if (urls.length === 0) return null;
+
+  const chosen = pickImageUrl(urls);
+
+  // Already a resize-service URL — leave it alone rather than double-wrapping.
+  if (chosen.includes('/combiner/i?')) return chosen;
+
+  if (chosen.startsWith(ESPN_CDN_ORIGIN)) {
+    const path = chosen.slice(ESPN_CDN_ORIGIN.length);
+    return `${ESPN_CDN_ORIGIN}/combiner/i?img=${path}&w=${THUMB_WIDTH}`;
+  }
+  return chosen;
+}
+
+// Choose which of a story's images to show. Items carry very different image
+// sets: features have an editorial photo, video clips only a motion still, and
+// game recaps only ESPN's "stitcher" template art in a dozen variants — the
+// first of which is an Apple Watch face that reads as a tiny crop in a list row.
+function pickImageUrl(urls) {
+  // A real editorial photo is always the best thumbnail.
+  const photo = urls.find(url => url.includes('/photo/'));
+  if (photo) return photo;
+
+  // Anything else on the photo CDN (the video/motion still) can still go
+  // through the resize service, so prefer it over templated art.
+  const onPhotoCdn = urls.find(url => url.startsWith(ESPN_CDN_ORIGIN));
+  if (onPhotoCdn) return onPhotoCdn;
+
+  // Template art only: take the standard 16x9 variant, never a watch face.
+  const usable = urls.filter(url => !url.includes('applewatch'));
+  return usable.find(url => url.includes('16x9')) || usable[0] || urls[0];
+}
+
+// Canonical acronyms of every WNBA team the story is tagged with, in the order
+// the API lists them. Drives the team filter.
+function extractStoryTeams(categories) {
+  if (!Array.isArray(categories)) return [];
+
+  const acronyms = [];
+  for (const cat of categories) {
+    if (cat?.type !== 'team') continue;
+    const team = matchWnbaTeam(cat.description);
+    if (team && !acronyms.includes(team.acronym)) acronyms.push(team.acronym);
+  }
+  return acronyms;
+}
+
+// Strict team lookup by full display name (e.g. "Dallas Wings"). Requires EVERY
+// registry keyword to be present and returns null when nothing matches —
+// deliberately unlike resolveTeam, whose any-keyword and '???' fallbacks exist
+// so a game cell always renders something. News categories include non-WNBA
+// teams (the sample feed carried "Philadelphia 76ers" from an NBA crossover
+// clip), and a loose match would file stories under a team never mentioned.
+function matchWnbaTeam(description) {
+  const name = String(description || '').toLowerCase();
+  if (!name) return null;
+  return TEAMS.find(t => t.match.every(kw => name.includes(kw))) || null;
+}
+
+// Team filter chips for the League News module — derived from the canonical
+// registry (never retyped) and ordered alphabetically by acronym so the grid is
+// predictable to scan. `.map()` copies first, so TEAMS itself is never sorted.
+export const NEWS_TEAM_FILTERS = TEAMS.map(({ acronym, emoji }) => ({ acronym, emoji })).sort(
+  (a, b) => a.acronym.localeCompare(b.acronym)
+);
 
 // Returns the events array from a scoreboard payload, or null if the response
 // doesn't look like a scoreboard.

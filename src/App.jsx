@@ -2,6 +2,7 @@ import './App.css'
 import TodaysGames from './components/TodaysGames'
 import Standings from './components/Standings'
 import StatsLeaders from './components/StatsLeaders'
+import LeagueNews from './components/LeagueNews'
 import ThemeToggle from './components/ThemeToggle'
 import RefreshButton from './components/RefreshButton'
 import RefreshOverlay from './components/RefreshOverlay'
@@ -21,6 +22,7 @@ function App() {
           <TodaysGames />
           <Standings />
           <StatsLeaders />
+          <LeagueNews />
         </main>
       </div>
       <RefreshOverlay />
