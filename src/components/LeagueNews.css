@@ -59,27 +59,53 @@
    it reads as scrollable; the rest scroll under a slim right-hand scrollbar. */
 .news-list {
   max-height: 250px;
-  overflow-y: auto;
+  /* `scroll` rather than `auto` so the track is always reserved on the right,
+     instead of appearing only mid-drag. */
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
 }
 
+/* Chromium/Safari: defining ::-webkit-scrollbar opts out of overlay scrollbars
+   and gives a slim always-visible track. `scrollbar-width` is deliberately NOT
+   set at this level — Chrome ignores these pseudo-elements whenever the standard
+   property is present, which is what silently made the bar an invisible overlay. */
 .news-list::-webkit-scrollbar {
-  width: 8px;
+  width: 10px;
 }
 
 .news-list::-webkit-scrollbar-track {
   background: transparent;
 }
 
+/* Literal colors, not var() tokens: Chromium has long-standing bugs resolving
+   custom properties inside ::-webkit-scrollbar-* pseudo-elements, and a failed
+   var() here silently yields no background — i.e. an invisible thumb. The values
+   below match --text-muted closely enough in each theme. */
 .news-list::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 4px;
+  background: #c3c3ca;
+  border-radius: 5px;
 }
 
 .news-list::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
+  background: #9a9aa4;
+}
+
+:root[data-theme='dark'] .news-list::-webkit-scrollbar-thumb {
+  background: #444956;
+}
+
+:root[data-theme='dark'] .news-list::-webkit-scrollbar-thumb:hover {
+  background: #6b7080;
+}
+
+/* Firefox has no ::-webkit-scrollbar, so it gets the standard properties here
+   where they can't suppress the Chromium styling above. */
+@supports (-moz-appearance: none) {
+  .news-list {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
 }
 
 /* thumbnail | text | open-link icon. minmax(0, 1fr) is what lets the middle

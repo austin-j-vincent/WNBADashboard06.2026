@@ -565,11 +565,16 @@ function normalizeStory(item) {
   const link = typeof item?.link === 'string' ? item.link.trim() : '';
   if (!headline || !link) return null;
 
+  const description = typeof item.description === 'string' ? item.description.trim() : '';
+
   return {
     // The link is unique per story, so it doubles as the React key.
     id: link,
     headline,
-    description: typeof item.description === 'string' ? item.description.trim() : '',
+    // Video clips routinely repeat the headline verbatim as the description.
+    // Printing the same sentence twice in a row reads as a rendering bug, so the
+    // duplicate is dropped and the row shows the headline alone.
+    description: isSameText(description, headline) ? '' : description,
     link,
     published: item.published || item.lastModified || null,
     // Video clips live under /video/ on espn.com; everything else (feature
@@ -578,6 +583,13 @@ function normalizeStory(item) {
     thumbnailUrl: buildThumbnailUrl(item.images),
     teams: extractStoryTeams(item.categories),
   };
+}
+
+// Compare two strings ignoring case and trailing punctuation, so a description
+// that only differs from the headline by a full stop still counts as a repeat.
+function isSameText(a, b) {
+  const norm = s => s.toLowerCase().replace(/[.\s]+$/, '');
+  return Boolean(a) && norm(a) === norm(b);
 }
 
 // Pick a thumbnail and normalize its size. The feed's raw photos arrive in
