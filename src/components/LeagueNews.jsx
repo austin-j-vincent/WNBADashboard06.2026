@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { fetchLeagueNews, formatLastUpdated, NEWS_TEAM_FILTERS } from '../services/wnbaApi';
 import { useRefresh } from '../contexts/RefreshContext';
 import './LeagueNews.css';
@@ -20,20 +20,34 @@ export default function LeagueNews() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const { registerModule } = useRefresh();
 
+  // Sequence number of the newest load. Two loads can overlap — the mount fetch
+  // is still probing endpoints when the user hits Refresh — and only the newest
+  // may write state. Without this an older response could replace fresher
+  // stories, report a stale "Updated" time, resurrect an error over a load that
+  // succeeded, or reset the reader's paging back to the first page.
+  const requestIdRef = useRef(0);
+
   const loadNews = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
+    const isCurrent = () => requestId === requestIdRef.current;
+
     setLoading(true);
     setError(null);
     try {
       const data = await fetchLeagueNews();
+      if (!isCurrent()) return; // superseded while in flight — drop the result
       setStories(data.stories);
       setLastUpdated(data.fetchedAt);
       setSource(data.source);
       setVisibleCount(PAGE_SIZE); // fresh pool — start back at the first page
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err.message);
       setStories([]);
     } finally {
-      setLoading(false);
+      // Leave the spinner to the newest load; clearing it here would hard-swap
+      // the list out from under the reader while that one is still running.
+      if (isCurrent()) setLoading(false);
     }
   }, []);
 
@@ -165,7 +179,9 @@ export default function LeagueNews() {
             </div>
           )}
 
-          {lastUpdated && (
+          {/* Suppressed while an error is showing: a timestamp beside a failure
+              message reads as "this data is 3m old" when in fact nothing loaded. */}
+          {lastUpdated && !error && (
             <div className="module-footer">
               {source && <small>Source: {source}</small>}
               <small className="footer-updated">
