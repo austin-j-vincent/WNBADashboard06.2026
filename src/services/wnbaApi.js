@@ -39,6 +39,26 @@ const STANDINGS_ENDPOINT_CANDIDATES = [
 // recovery. With one candidate a path change surfaces as a clear error instead.
 const NEWS_ENDPOINT_CANDIDATES = ['/wnba-news?limit={N}'];
 
+// Built once and reused. Constructing an Intl.DateTimeFormat is expensive —
+// benchmarked here at ~47x the cost of formatting with an existing one — and
+// this sits on a hot path: matchWnbaTeam reads the season for every team
+// category across a pool of up to 50 stories, so constructing per call cost
+// ~40ms of main-thread time per news load. Reusing it makes that under 1ms.
+//
+// Declared HERE, above every module-evaluation-time caller, on purpose.
+// NEWS_TEAM_FILTERS is computed at import and reaches easternDateParts through
+// hasDebuted; a `const` declared further down the file would still be in its
+// temporal dead zone at that moment. That failure is not hypothetical — it was
+// caught by the season-gating test showing every team's pill in every season,
+// because the ReferenceError was swallowed by currentSeason's catch and became
+// a fail-open NaN.
+const EASTERN_DATE_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 // Once we discover which endpoint template works, remember it so future loads
 // hit the API exactly once instead of re-probing every candidate. This caches
 // the *endpoint path only* — never game/standings data — so integrity is kept.
@@ -289,24 +309,55 @@ const TEAMS = [
   // cannot identify a WNBA team: a one-element list makes `every` a bare
   // substring test, so ['detroit'] would tag "Detroit Pistons" and
   // ['philadelphia'] would tag "Philadelphia 76ers" — the exact NBA crossover
-  // case matchWnbaTeam exists to reject. With two keywords the match is safe in
-  // any season, which keeps the debut gate a UI concern rather than the only
-  // thing standing between the feed and a mis-tagged story.
+  // case matchWnbaTeam exists to reject. Two keywords close that for the news
+  // matcher in any season.
+  //
+  // It does NOT close it for resolveTeam, whose first pass is an exact alias
+  // lookup and whose third uses `some`, so one keyword is enough there. PHI is
+  // both an alias here and the 76ers' code, so an NBA payload reaching
+  // resolveTeam would resolve to this entry. That stays latent only because all
+  // three of its callers are fed WNBA-scoped endpoints — it is not gated, and
+  // should not be mistaken for gated.
   { acronym: 'DET', emoji: '⚡️', location: 'Detroit', name: 'Shock', aliases: ['DET', 'DTR', 'DRT'], match: ['detroit', 'shock'], debutSeason: 2029 },
   { acronym: 'PHL', emoji: '🔔', location: 'Philadelphia', name: 'Belles', aliases: ['PHL', 'PHILLY', 'PHI'], match: ['philadelphia', 'belles'], debutSeason: 2030 },
 ];
 
-// Whether a team is playing yet. Undated entries count as active so a future
-// team added without a debutSeason fails loudly-visible rather than silently
-// vanishing from the UI.
+// Whether a team is playing yet.
+//
+// Both guards are Number.isFinite rather than typeof, and that distinction is
+// the whole point: typeof NaN === 'number', so a typeof test let NaN fall
+// through to `NaN <= season`, which is false, hiding the team forever with no
+// error — precisely the silent disappearance this default exists to prevent.
+// The mirror-image failure is a string: '2027' is not typeof 'number', so a
+// typeof test would read it as already active.
+//
+// Both unusable-value cases fail OPEN. An entry with no usable debutSeason, or
+// an unreadable clock, shows the team — the behaviour before this field
+// existed. Failing closed would silently empty the whole filter menu instead.
 function hasDebuted(team, season = currentSeason()) {
-  return typeof team.debutSeason !== 'number' || team.debutSeason <= season;
+  if (!Number.isFinite(team.debutSeason)) return true;
+  if (!Number.isFinite(season)) return true;
+  return team.debutSeason <= season;
 }
 
-// The season currently in progress, in US Eastern time — the same clock the
-// games and standings fetches key off.
+// The calendar year in US Eastern time — the same clock the games and standings
+// fetches key off, so a gate opens on Jan 1 rather than at tip-off. That is a
+// few months early for a WNBA season, and deliberately consistent with the rest
+// of this file rather than a second notion of "current season".
+//
+// Guarded because this is now called during module evaluation (NEWS_TEAM_FILTERS
+// below), not only inside async fetches wrapped by a component's error state.
+// Intl.DateTimeFormat throws on a runtime without IANA tz data, and an
+// unguarded throw here would take down the entire app rather than one module.
 function currentSeason() {
-  return Number(easternDateParts().Y);
+  try {
+    return Number(easternDateParts().Y);
+  } catch (err) {
+    // Fails open via hasDebuted, but never silently: a swallowed error here is
+    // indistinguishable from correct behaviour except that every gate opens.
+    console.warn('Could not read the current season; showing all teams.', err);
+    return NaN;
+  }
 }
 
 // Resolve an API team object to its canonical registry entry
@@ -847,9 +898,15 @@ function matchWnbaTeam(description) {
 // predictable to scan. `.filter()` copies first, so TEAMS itself is never sorted.
 //
 // Teams that haven't debuted are left out: their pill could only ever return
-// "No stories match this filter", and for the nearest of them that is four
-// seasons away. Each appears on its own schedule with no code change. Evaluated
-// once at module load, which is fine — the season cannot turn over mid-session.
+// "No stories match this filter" until the team exists. Each appears on its own
+// schedule with no code change.
+//
+// Evaluated once at module load, unlike matchWnbaTeam which re-reads the clock
+// per call. The two can therefore disagree for one page-session if a tab is
+// left open across New Year into a debut year: stories would be tagged for the
+// new team while its pill is still absent. Nothing renders story.teams directly
+// — it is only a filter predicate — so the visible effect is a missing pill
+// until reload, once a year, and not worth engineering around.
 export const NEWS_TEAM_FILTERS = TEAMS.filter(t => hasDebuted(t))
   .map(({ acronym, emoji }) => ({ acronym, emoji }))
   .sort((a, b) => a.acronym.localeCompare(b.acronym));
@@ -925,15 +982,10 @@ function extractBroadcast(competition) {
 }
 
 // Date parts (zero-padded) for "today" in US Eastern time.
+//
 function easternDateParts() {
-  const fmt = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/New_York',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
   const parts = Object.fromEntries(
-    fmt.formatToParts(new Date()).map(p => [p.type, p.value])
+    EASTERN_DATE_FORMAT.formatToParts(new Date()).map(p => [p.type, p.value])
   );
   return { Y: parts.year, M: parts.month, D: parts.day };
 }

@@ -35,7 +35,8 @@
   gap: 8px;
 }
 
-/* The 15 team pills wrap into rows beneath the "Sort by Team" button. */
+/* The team pills wrap into rows beneath the "Sort by Team" button. The
+   count tracks the league: 15 today, one more in each expansion year. */
 .news-team-menu {
   display: flex;
   flex-wrap: wrap;
@@ -51,7 +52,8 @@
 
 /* The shared focus ring is orange drawn flush against these pills' orange
    border, so it reads as a slightly thicker edge rather than a ring. Offsetting
-   it matters most here: the team menu is 15 pills to tab through. */
+   it matters most here: the team menu is every team in the league to tab
+   through, with no roving tabindex. */
 .news-controls .leaders-tab:focus-visible,
 .load-more-row .leaders-tab:focus-visible {
   outline-offset: 2px;
