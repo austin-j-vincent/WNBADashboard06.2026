@@ -1,6 +1,5 @@
-import { createContext, useContext, useState, useCallback, useRef } from 'react';
-
-const RefreshContext = createContext();
+import { useState, useCallback, useRef } from 'react';
+import { RefreshContext } from './RefreshContext';
 
 export function RefreshProvider({ children }) {
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -14,6 +13,9 @@ export function RefreshProvider({ children }) {
 
   // Called by RefreshButton; calls all registered modules' refresh functions.
   // Enforces a 1s minimum overlay display so a fast fetch doesn't just flash.
+  // That floor is also what keeps the RapidAPI rate gate's bucket full between
+  // refreshes: it holds the button disabled for at least a second, which is
+  // exactly how long a spent bucket takes to regenerate.
   // Uses allSettled (and wraps each call) so one module rejecting can't dismiss
   // the overlay early, abandon other modules, or surface an unhandled rejection.
   const triggerRefresh = useCallback(async () => {
@@ -34,10 +36,4 @@ export function RefreshProvider({ children }) {
       {children}
     </RefreshContext.Provider>
   );
-}
-
-export function useRefresh() {
-  const ctx = useContext(RefreshContext);
-  if (!ctx) throw new Error('useRefresh must be used inside RefreshProvider');
-  return ctx;
 }

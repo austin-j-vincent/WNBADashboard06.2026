@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { fetchTodaysGames, formatLastUpdated } from '../services/wnbaApi';
 import { useRefresh } from '../contexts/RefreshContext';
 import GameCell from './GameCell';
@@ -12,18 +12,31 @@ export default function TodaysGames() {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const { registerModule } = useRefresh();
 
+  // Sequence number of the newest load. The mount fetch can still be in flight
+  // when Refresh fires again — a window the RapidAPI rate gate widens on a cold
+  // cache — so only the newest request may write state. Without this an older
+  // response could replace fresher games or report a stale "Updated" time.
+  const requestIdRef = useRef(0);
+
   const loadGames = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
+    const isCurrent = () => requestId === requestIdRef.current;
+
     setLoading(true);
     setError(null);
     try {
       const data = await fetchTodaysGames();
+      if (!isCurrent()) return; // superseded while in flight — drop the result
       setGames(data.games);
       setLastUpdated(data.fetchedAt);
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err.message);
       setGames([]);
     } finally {
-      setLoading(false);
+      // Leave the spinner to the newest load; clearing it here would hard-swap
+      // the list out from under the reader while that one is still running.
+      if (isCurrent()) setLoading(false);
     }
   }, []);
 
