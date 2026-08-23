@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useCallback } from 'react';
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
 import { fetchStandings, formatLastUpdated } from '../services/wnbaApi';
 import { useRefresh } from '../contexts/RefreshContext';
 import './Standings.css';
@@ -11,22 +11,42 @@ export default function Standings() {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const { registerModule } = useRefresh();
 
+  // Sequence number of the newest load. The mount fetch can still be in
+  // flight when Refresh fires again — only the newest request may write
+  // state, so an older response can't overwrite fresher standings, report a
+  // stale "Updated" time, or resurrect an error over a load that succeeded.
+  const requestIdRef = useRef(0);
+
   const loadStandings = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
+    const isCurrent = () => requestId === requestIdRef.current;
+
     setLoading(true);
     setError(null);
     try {
       const data = await fetchStandings();
+      if (!isCurrent()) return; // superseded while in flight — drop the result
       setStandings(data.standings);
       setLastUpdated(data.fetchedAt);
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err.message);
       setStandings([]);
     } finally {
-      setLoading(false);
+      // Leave the spinner to the newest load; clearing it here would hard-swap
+      // the table out from under the reader while that one is still running.
+      if (isCurrent()) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    // Fetch on mount. The rule flags the setState calls reachable from here,
+    // but both are no-ops on this path: `loading` is initialised to true and
+    // `error` to null, which is exactly what the load sets them to before
+    // awaiting, so React bails out instead of cascading. Every other caller
+    // (Refresh, a tab click, Try Again) runs from an event handler, where the
+    // rule does not apply.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadStandings();
   }, [loadStandings]);
 

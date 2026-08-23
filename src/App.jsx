@@ -6,7 +6,7 @@ import LeagueNews from './components/LeagueNews'
 import ThemeToggle from './components/ThemeToggle'
 import RefreshButton from './components/RefreshButton'
 import RefreshOverlay from './components/RefreshOverlay'
-import { RefreshProvider } from './contexts/RefreshContext'
+import { RefreshProvider } from './contexts/RefreshProvider'
 
 function App() {
   return (

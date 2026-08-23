@@ -71,6 +71,81 @@ function clearWorkingEndpoint(key) {
   }
 }
 
+// ===== RapidAPI rate gate =====
+// The plan allows 10 requests/second. Every request that counts against that
+// quota goes through probeEndpoints, so one module-scoped token bucket in front
+// of its fetch paces the whole app — including the four modules that mount in
+// the same tick and the fan-out in RefreshContext.triggerRefresh.
+//
+// A bucket rather than a fixed delay between requests, because the warm path is
+// this app's steady state: once setWorkingEndpoint has cached a working path,
+// every later load is 3 requests, forever. Fixed spacing would tax that
+// permanent common case to guard against a cold-start burst that happens once
+// per browser profile. A bucket lets the first RATE_BURST requests through
+// untouched and only starts pacing when a burst actually arrives.
+//
+// This shapes, it never rejects: a caller with no token waits for one. And it
+// gates only the START of a request — the token is spent and never returned, so
+// this caps the request RATE, not concurrency. Several slow requests may still
+// be in flight at once, which costs nothing against a per-second quota.
+//
+// Deliberately NOT applied to fetchStatLeaders: it hits site.web.api.espn.com
+// with no key and consumes zero RapidAPI quota. Because it never routes through
+// probeEndpoints, that exemption is structural rather than a rule to remember.
+const RATE_TOKEN_MS = 250; // one token per 250ms → 4 requests/second sustained
+const RATE_BURST = 4;      // bucket capacity → up to 4 requests with no delay
+// Worst case in any rolling one-second window is a full bucket spent at once
+// plus everything minted during the window: RATE_BURST + 1000 / RATE_TOKEN_MS
+// = 4 + 4 = 8, inside the plan's 10 with room for network jitter and for the
+// fact that RapidAPI counts against fixed second boundaries, not our window.
+//
+// RATE_BURST matching the per-second refill is also what keeps Refresh feeling
+// instant: RefreshButton is disabled while isRefreshing, and RefreshContext
+// holds that for a minimum of 1000ms, so consecutive refreshes are at least a
+// second apart — exactly long enough to regenerate a full bucket. A warm-cache
+// refresh is 3 requests and therefore never waits.
+let rateTokens = RATE_BURST;
+let rateLastRefill = Date.now();
+// Tail of the waiter chain, and the reason this is correct under concurrency:
+// without it, the modules arriving in the same tick would all read the same
+// token count, all conclude a token was free, and all fire at once. Linking
+// each acquisition onto the previous one serializes the check-and-spend and
+// makes the queue FIFO.
+let rateChain = Promise.resolve();
+
+function refillRateTokens() {
+  const now = Date.now();
+  const elapsed = now - rateLastRefill;
+  // The `> 0` test also absorbs a wall clock that steps backwards (e.g. an NTP
+  // correction): tokens simply stop accruing until real time catches up,
+  // rather than going negative and stalling every later caller by the jump.
+  if (elapsed > 0) {
+    rateTokens = Math.min(RATE_BURST, rateTokens + elapsed / RATE_TOKEN_MS);
+    rateLastRefill = now;
+  }
+}
+
+// Resolves when the caller may start a RapidAPI request, spending one token.
+// There is no matching release — nothing is held, so nothing can leak.
+function acquireRapidApiSlot() {
+  const slot = rateChain.then(async () => {
+    refillRateTokens();
+    if (rateTokens < 1) {
+      // Wait only this caller's own deficit. setTimeout never fires early, so
+      // after the sleep the refill always brings the balance back to >= 1.
+      const waitMs = Math.ceil((1 - rateTokens) * RATE_TOKEN_MS);
+      await new Promise(resolve => setTimeout(resolve, waitMs));
+      refillRateTokens();
+    }
+    rateTokens -= 1;
+  });
+  // The chain IS the queue: a single promise reference rather than a growing
+  // array, and each link becomes collectable once it settles. The catch stops a
+  // hypothetical rejection from poisoning every waiter behind it.
+  rateChain = slot.catch(() => {});
+  return slot;
+}
+
 // Shared endpoint prober used by both the games and standings fetches. Tries the
 // previously-cached endpoint first (single request on the happy path), then the
 // remaining candidates. A definitive HTTP error or wrong-shape response *from
@@ -97,6 +172,9 @@ async function probeEndpoints({ cacheKey, allCandidates, fillTemplate, extract, 
     const url = `https://${API_HOST}${path}`;
 
     try {
+      // Pace RapidAPI request starts — see the rate gate above. Inside the try
+      // so it shares the fetch's error handling.
+      await acquireRapidApiSlot();
       const response = await fetch(url, { method: 'GET', headers });
 
       if (response.status === 404) {
@@ -497,7 +575,20 @@ function buildLeaderTeam(athlete) {
 // we pull one deep pool per load and let the UI page (20 at a time) and filter
 // by team entirely client-side — that keeps the module to a single RapidAPI
 // request per load/refresh no matter how many times "Load More" is pressed.
-const NEWS_POOL_SIZE = 150;
+//
+// How much we ASK for, which is not how much we get. Measured against the live
+// API on 2026-08-23: `limit` is honoured below the server's own ceiling of 50
+// (limit=25 returned exactly 25) and clamped to 50 above it (limit=150 returned
+// 50). So this is deliberately set past that ceiling — we take everything on
+// offer, and if the ceiling is ever raised the extra arrives without a code
+// change. Requesting more costs nothing: it's the same single request either way.
+//
+// 50 stories is roughly the last four days of coverage (~13/day), which is why
+// LeagueNews's MAX_VISIBLE of 60 never binds in practice. That's intentional:
+// MAX_VISIBLE bounds how many rows we'll render, the cap bounds how many exist,
+// and the UI already handles supply < ceiling by hiding "Load More" once
+// everything is shown.
+const NEWS_POOL_REQUEST = 150;
 
 // ESPN serves its images from this CDN, which also hosts a resize service.
 const ESPN_CDN_ORIGIN = 'https://a.espncdn.com';
@@ -512,7 +603,7 @@ export async function fetchLeagueNews() {
   const articles = await probeEndpoints({
     cacheKey: NEWS_ENDPOINT_KEY,
     allCandidates: NEWS_ENDPOINT_CANDIDATES,
-    fillTemplate: t => t.replace('{N}', String(NEWS_POOL_SIZE)),
+    fillTemplate: t => t.replace('{N}', String(NEWS_POOL_REQUEST)),
     extract: extractArticles,
     failPrefix: 'Could not load league news.',
   });

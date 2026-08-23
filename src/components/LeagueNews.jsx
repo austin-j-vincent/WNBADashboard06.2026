@@ -3,7 +3,16 @@ import { fetchLeagueNews, formatLastUpdated, NEWS_TEAM_FILTERS } from '../servic
 import { useRefresh } from '../contexts/RefreshContext';
 import './LeagueNews.css';
 
-// Stories revealed per page, and the ceiling "Load More" can reach (20 → 40 → 60).
+// Stories revealed per page, and the ceiling "Load More" can reach.
+//
+// MAX_VISIBLE bounds how many rows we are willing to RENDER; it is not a claim
+// about how many exist. Measured against the live API on 2026-08-23, the feed
+// serves at most 50 stories (~4 days at ~13/day), so today paging runs
+// 20 → 40 → 50 and this ceiling never binds — `canLoadMore` caps at whichever
+// of the two is smaller, and "Load More" disappears once everything matching is
+// on screen. Left above the observed supply on purpose: if the feed ever
+// deepens we render more without a code change, and if it doesn't, nothing
+// here misbehaves.
 const PAGE_SIZE = 20;
 const MAX_VISIBLE = 60;
 
@@ -52,6 +61,13 @@ export default function LeagueNews() {
   }, []);
 
   useEffect(() => {
+    // Fetch on mount. The rule flags the setState calls reachable from here,
+    // but both are no-ops on this path: `loading` is initialised to true and
+    // `error` to null, which is exactly what the load sets them to before
+    // awaiting, so React bails out instead of cascading. Every other caller
+    // (Refresh, a tab click, Try Again) runs from an event handler, where the
+    // rule does not apply.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadNews();
   }, [loadNews]);
 
