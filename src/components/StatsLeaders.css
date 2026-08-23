@@ -67,26 +67,34 @@
   padding: 18px 8px 18px;
 }
 
+/* Solid orange at rest, matching .leaders-tab.active exactly, so the arrows
+   read as part of the same brand family as the pills above them rather than as
+   neutral chrome. Hover lifts to the bright tint instead of introducing the
+   orange, since orange is now the resting state. */
 .carousel-arrow {
   width: 36px;
   height: 36px;
+  /* Required, not redundant: the global button rule sets padding in em, which
+     at this 22px font-size works out to 26.4px a side. That overflows the 36px
+     width (padding wins over width even under border-box), so the button
+     rendered 55x36 and border-radius:50% drew an ellipse rather than a circle. */
+  padding: 0;
   border-radius: 50%;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
+  border: 1px solid var(--wnba-orange);
+  background: var(--wnba-orange);
+  color: var(--on-accent);
   font-size: 22px;
   line-height: 1;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .carousel-arrow:hover:not(:disabled) {
-  background: var(--wnba-orange);
-  color: var(--on-accent);
-  border-color: transparent;
+  background: var(--wnba-orange-bright);
+  border-color: var(--wnba-orange-bright);
 }
 
 .carousel-arrow:disabled {
@@ -94,13 +102,47 @@
   cursor: default;
 }
 
-.leader-card {
+/* Positioning context for the loading badge, which overlays the card without
+   taking any layout height of its own. The card itself no longer claims the
+   grid column — this slot does — so the badge can center on the card rather
+   than on the carousel (whose height also includes the dots below). */
+.leader-card-slot {
   grid-column: 2;
+  position: relative;
+  min-width: 0;
+}
+
+.leader-card {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   min-width: 0;
+  transition: opacity 0.15s ease;
+}
+
+/* The outgoing tab's card, held in place while the new one loads. Dimmed far
+   enough that it plainly isn't live data, but still tall enough to hold the
+   module's height steady so nothing below it moves. */
+.leaders-carousel.is-loading .leader-card {
+  opacity: 0.25;
+}
+
+.carousel-loading-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--wnba-orange);
+  background: var(--surface);
+  color: var(--wnba-orange);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* Visual anchor — circular headshot ringed in the player's team color. */
@@ -191,6 +233,10 @@
   margin-top: 14px;
 }
 
+/* Same pass as the arrows: inactive dots are a washed-out orange rather than a
+   neutral --border gray, so the whole control set reads from one palette. The
+   active dot stays fully saturated, which is what carries the "you are here".
+   Fallback declared first for browsers without color-mix(). */
 .carousel-dot {
   width: 9px;
   height: 9px;
@@ -198,10 +244,22 @@
   border: none;
   padding: 0;
   cursor: pointer;
-  background: var(--border);
-  transition: background 0.15s ease;
+  background: rgba(255, 107, 0, 0.35);
+  background: color-mix(in srgb, var(--wnba-orange) 35%, transparent);
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.carousel-dot:hover:not(:disabled):not(.active) {
+  background: rgba(255, 107, 0, 0.6);
+  background: color-mix(in srgb, var(--wnba-orange) 60%, transparent);
 }
 
 .carousel-dot.active {
   background: var(--wnba-orange);
+}
+
+/* Matches the arrows' disabled treatment while a new stat tab is loading. */
+.carousel-dot:disabled {
+  opacity: 0.3;
+  cursor: default;
 }

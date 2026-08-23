@@ -21,21 +21,34 @@ export default function StatsLeaders() {
   const [activeStat, setActiveStat] = useState('points');
   const { registerModule } = useRefresh();
 
+  // Sequence number of the newest load. A tab click always wins over
+  // whatever load it interrupts — an earlier tab click still in flight, or a
+  // Refresh landing mid-switch — so only the newest request's response may
+  // write state. Older responses are dropped rather than clobbering it.
+  const requestIdRef = useRef(0);
+
   const loadLeaders = useCallback(async (statKey) => {
+    const requestId = ++requestIdRef.current;
+    const isCurrent = () => requestId === requestIdRef.current;
+
     setLoading(true);
     setError(null);
     try {
       const data = await fetchStatLeaders(statKey);
+      if (!isCurrent()) return; // superseded while in flight — drop the result
       setLeaders(data.leaders);
       setStatLabel(data.statLabel);
       setLastUpdated(data.fetchedAt);
       setSource(data.source);
       setActiveIndex(0); // always (re)start on the #1 leader
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err.message);
       setLeaders([]);
     } finally {
-      setLoading(false);
+      // Leave the spinner to the newest load; clearing it here would hard-swap
+      // the card out from under the reader while that one is still running.
+      if (isCurrent()) setLoading(false);
     }
   }, []);
 
@@ -76,12 +89,19 @@ export default function StatsLeaders() {
   const onTouchEnd = (e) => {
     if (touchStartX.current == null) return;
     const delta = e.changedTouches[0].clientX - touchStartX.current;
+    touchStartX.current = null;
+    // The card on screen is the outgoing tab's, frozen until the new one
+    // lands — swiping it would only browse data about to be replaced.
+    if (loading) return;
     if (delta <= -SWIPE_THRESHOLD) next();
     else if (delta >= SWIPE_THRESHOLD) prev();
-    touchStartX.current = null;
   };
 
   const active = leaders[activeIndex];
+  // Label of the tab being loaded. Taken from the tab list rather than
+  // `statLabel`, which still holds the outgoing tab's label until the
+  // response lands.
+  const activeStatLabel = STAT_LEADER_TABS.find(t => t.key === activeStat)?.label ?? '';
 
   return (
     <div className="stats-leaders todays-games">
@@ -121,7 +141,12 @@ export default function StatsLeaders() {
             </div>
           )}
 
-          {loading && <div className="loading-state">Loading stat leaders...</div>}
+          {/* Only shown when there is no card to hold the module's height open:
+              the very first load, or a reload after an error emptied the list.
+              Every other load keeps the previous card mounted instead. */}
+          {loading && !active && (
+            <div className="loading-state">Loading stat leaders...</div>
+          )}
 
           {!loading && leaders.length === 0 && !error && (
             <div className="no-leaders-state">
@@ -129,29 +154,43 @@ export default function StatsLeaders() {
             </div>
           )}
 
-          {!loading && active && (
+          {/* Rendered through a load rather than swapped out for a one-line
+              "Loading…": collapsing the module by the height of a whole card
+              reflowed the page under the pill the reader had just clicked,
+              which is what pulled the viewport to the module. The outgoing
+              card stays put, dimmed and inert, until the new one replaces it. */}
+          {active && (
             <div
-              className="leaders-carousel"
+              className={`leaders-carousel${loading ? ' is-loading' : ''}`}
+              aria-busy={loading}
               onTouchStart={onTouchStart}
               onTouchEnd={onTouchEnd}
             >
               <button
                 className="carousel-arrow prev"
                 onClick={prev}
-                disabled={activeIndex === 0}
+                disabled={loading || activeIndex === 0}
                 aria-label="Previous leader"
               >
                 ‹
               </button>
 
-              {/* Keyed by player so switching leaders remounts the card (and its
-                  headshot), resetting any per-player image-load state. */}
-              <LeaderCard key={active.player.athleteId} leader={active} statLabel={statLabel} />
+              <div className="leader-card-slot">
+                {/* Keyed by player so switching leaders remounts the card (and
+                    its headshot), resetting any per-player image-load state. */}
+                <LeaderCard key={active.player.athleteId} leader={active} statLabel={statLabel} />
+
+                {loading && (
+                  <div className="carousel-loading-badge" role="status">
+                    Loading {activeStatLabel}…
+                  </div>
+                )}
+              </div>
 
               <button
                 className="carousel-arrow next"
                 onClick={next}
-                disabled={activeIndex === leaders.length - 1}
+                disabled={loading || activeIndex === leaders.length - 1}
                 aria-label="Next leader"
               >
                 ›
@@ -163,6 +202,7 @@ export default function StatsLeaders() {
                     key={row.player.athleteId}
                     className={`carousel-dot${i === activeIndex ? ' active' : ''}`}
                     onClick={() => goTo(i)}
+                    disabled={loading}
                     aria-label={`Show #${i + 1}`}
                     aria-pressed={i === activeIndex}
                   />
