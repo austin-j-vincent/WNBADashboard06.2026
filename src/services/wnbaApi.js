@@ -241,23 +241,68 @@ async function probeEndpoints({ cacheKey, allCandidates, fillTemplate, extract, 
 // `aliases` lists the abbreviations the API may send (e.g. ESPN sends "NY",
 // "LA", "CONN"); `match` lets us resolve a team by name if the abbreviation is
 // unfamiliar, so a team can never display with the wrong code.
+// `debutSeason` is the first season the franchise plays under THIS identity —
+// so Connecticut is 2003 (its move from the Orlando Miracle), not 1999, and
+// Portland is 2026 (the revival), not the 2000-2002 original. Teams whose debut
+// is still in the future are registered here ahead of time but are treated as
+// not-yet-existing: see seasonHasDebuted, which keeps them out of news matching
+// and out of the filter pills until their season arrives.
 const TEAMS = [
-  { acronym: 'ATL', emoji: '💭', location: 'Atlanta', name: 'Dream', aliases: ['ATL'], match: ['atlanta', 'dream'] },
-  { acronym: 'CHI', emoji: '🌃', location: 'Chicago', name: 'Sky', aliases: ['CHI'], match: ['chicago', 'sky'] },
-  { acronym: 'CON', emoji: '🌞', location: 'Connecticut', name: 'Sun', aliases: ['CON', 'CONN'], match: ['connecticut', 'sun'] },
-  { acronym: 'IND', emoji: '🌡️', location: 'Indiana', name: 'Fever', aliases: ['IND'], match: ['indiana', 'fever'] },
-  { acronym: 'NYL', emoji: '🗽', location: 'New York', name: 'Liberty', aliases: ['NYL', 'NY'], match: ['new york', 'liberty'] },
-  { acronym: 'TOR', emoji: '🎵', location: 'Toronto', name: 'Tempo', aliases: ['TOR'], match: ['toronto', 'tempo'] },
-  { acronym: 'DAL', emoji: '🪽', location: 'Dallas', name: 'Wings', aliases: ['DAL'], match: ['dallas', 'wings'] },
-  { acronym: 'LAS', emoji: '✨', location: 'Los Angeles', name: 'Sparks', aliases: ['LAS', 'LA'], match: ['los angeles', 'sparks'] },
-  { acronym: 'GSV', emoji: '⚔️', location: 'Golden State', name: 'Valkyries', aliases: ['GSV', 'GS', 'GV'], match: ['golden state', 'valkyries'] },
-  { acronym: 'MIN', emoji: '😼', location: 'Minnesota', name: 'Lynx', aliases: ['MIN'], match: ['minnesota', 'lynx'] },
-  { acronym: 'SEA', emoji: '⛈️', location: 'Seattle', name: 'Storm', aliases: ['SEA'], match: ['seattle', 'storm'] },
-  { acronym: 'PHX', emoji: '🪐', location: 'Phoenix', name: 'Mercury', aliases: ['PHX', 'PHO'], match: ['phoenix', 'mercury'] },
-  { acronym: 'PDX', emoji: '🔥', location: 'Portland', name: 'Fire', aliases: ['PDX', 'POR'], match: ['portland', 'fire'] },
-  { acronym: 'LVA', emoji: '♦️', location: 'Las Vegas', name: 'Aces', aliases: ['LVA', 'LV'], match: ['las vegas', 'aces'] },
-  { acronym: 'WAS', emoji: '🔮', location: 'Washington', name: 'Mystics', aliases: ['WAS', 'WSH'], match: ['washington', 'mystics'] },
+  { acronym: 'ATL', emoji: '💭', location: 'Atlanta', name: 'Dream', aliases: ['ATL'], match: ['atlanta', 'dream'], debutSeason: 2008 },
+  { acronym: 'CHI', emoji: '🌃', location: 'Chicago', name: 'Sky', aliases: ['CHI'], match: ['chicago', 'sky'], debutSeason: 2006 },
+  { acronym: 'CON', emoji: '🌞', location: 'Connecticut', name: 'Sun', aliases: ['CON', 'CONN'], match: ['connecticut', 'sun'], debutSeason: 2003 },
+  { acronym: 'IND', emoji: '🌡️', location: 'Indiana', name: 'Fever', aliases: ['IND'], match: ['indiana', 'fever'], debutSeason: 2000 },
+  { acronym: 'NYL', emoji: '🗽', location: 'New York', name: 'Liberty', aliases: ['NYL', 'NY'], match: ['new york', 'liberty'], debutSeason: 1997 },
+  { acronym: 'TOR', emoji: '🎵', location: 'Toronto', name: 'Tempo', aliases: ['TOR'], match: ['toronto', 'tempo'], debutSeason: 2026 },
+  { acronym: 'DAL', emoji: '🪽', location: 'Dallas', name: 'Wings', aliases: ['DAL'], match: ['dallas', 'wings'], debutSeason: 2016 },
+  { acronym: 'LAS', emoji: '✨', location: 'Los Angeles', name: 'Sparks', aliases: ['LAS', 'LA'], match: ['los angeles', 'sparks'], debutSeason: 1997 },
+  { acronym: 'GSV', emoji: '⚔️', location: 'Golden State', name: 'Valkyries', aliases: ['GSV', 'GS', 'GV'], match: ['golden state', 'valkyries'], debutSeason: 2025 },
+  { acronym: 'MIN', emoji: '😼', location: 'Minnesota', name: 'Lynx', aliases: ['MIN'], match: ['minnesota', 'lynx'], debutSeason: 1999 },
+  { acronym: 'SEA', emoji: '⛈️', location: 'Seattle', name: 'Storm', aliases: ['SEA'], match: ['seattle', 'storm'], debutSeason: 2000 },
+  { acronym: 'PHX', emoji: '🪐', location: 'Phoenix', name: 'Mercury', aliases: ['PHX', 'PHO'], match: ['phoenix', 'mercury'], debutSeason: 1997 },
+  { acronym: 'PDX', emoji: '🔥', location: 'Portland', name: 'Fire', aliases: ['PDX', 'POR'], match: ['portland', 'fire'], debutSeason: 2026 },
+  { acronym: 'LVA', emoji: '♦️', location: 'Las Vegas', name: 'Aces', aliases: ['LVA', 'LV'], match: ['las vegas', 'aces'], debutSeason: 2018 },
+  { acronym: 'WAS', emoji: '🔮', location: 'Washington', name: 'Mystics', aliases: ['WAS', 'WSH'], match: ['washington', 'mystics'], debutSeason: 1998 },
+
+  // ===== Future expansion, registered ahead of their debut =====
+  // Appended rather than interleaved: resolveTeam returns the FIRST match across
+  // its three passes, so keeping these last guarantees resolution of the teams
+  // above is unchanged. Pill order is unaffected either way — NEWS_TEAM_FILTERS
+  // sorts by acronym. None of these carries a TEAM_COLORS entry yet, so they
+  // render with DEFAULT_COLORS until colors are added in a later pass.
+  //
+  // Houston is the Connecticut Sun relocating. Both entries deliberately coexist
+  // until the move completes; they share no alias and no match keyword, so
+  // neither can shadow the other.
+  { acronym: 'HOU', emoji: '☄️', location: 'Houston', name: 'Comets', aliases: ['HSC', 'HTN', 'HSN', 'COM'], match: ['houston', 'comets'], debutSeason: 2027 },
+  { acronym: 'CLE', emoji: '🧜🏾‍♀️', location: 'Cleveland', name: 'Sirens', aliases: ['CLS', 'CVD'], match: ['cleveland', 'sirens'], debutSeason: 2028 },
+  // Detroit and Philadelphia have no OFFICIALLY announced name yet — Shock (a
+  // revival of the 1998-2009 franchise) and Belles are the working assumptions,
+  // and both should be reconfirmed before their debut.
+  //
+  // The names still earn their place in `match` today, because a city on its own
+  // cannot identify a WNBA team: a one-element list makes `every` a bare
+  // substring test, so ['detroit'] would tag "Detroit Pistons" and
+  // ['philadelphia'] would tag "Philadelphia 76ers" — the exact NBA crossover
+  // case matchWnbaTeam exists to reject. With two keywords the match is safe in
+  // any season, which keeps the debut gate a UI concern rather than the only
+  // thing standing between the feed and a mis-tagged story.
+  { acronym: 'DET', emoji: '⚡️', location: 'Detroit', name: 'Shock', aliases: ['DTR', 'DRT'], match: ['detroit', 'shock'], debutSeason: 2029 },
+  { acronym: 'PHL', emoji: '🔔', location: 'Philadelphia', name: 'Belles', aliases: ['PHILLY', 'PHI'], match: ['philadelphia', 'belles'], debutSeason: 2030 },
 ];
+
+// Whether a team is playing yet. Undated entries count as active so a future
+// team added without a debutSeason fails loudly-visible rather than silently
+// vanishing from the UI.
+function hasDebuted(team, season = currentSeason()) {
+  return typeof team.debutSeason !== 'number' || team.debutSeason <= season;
+}
+
+// The season currently in progress, in US Eastern time — the same clock the
+// games and standings fetches key off.
+function currentSeason() {
+  return Number(easternDateParts().Y);
+}
 
 // Resolve an API team object to its canonical registry entry
 // ({ acronym, emoji, location, name, ... }). Order: exact abbreviation alias ->
@@ -785,15 +830,24 @@ function extractStoryTeams(categories) {
 function matchWnbaTeam(description) {
   const name = String(description || '').toLowerCase();
   if (!name) return null;
-  return TEAMS.find(t => t.match.every(kw => name.includes(kw))) || null;
+  // Teams that haven't debuted are skipped: they cannot legitimately appear in
+  // the feed yet, so any match against one would be a false positive by
+  // definition.
+  const season = currentSeason();
+  return TEAMS.find(t => hasDebuted(t, season) && t.match.every(kw => name.includes(kw))) || null;
 }
 
 // Team filter chips for the League News module — derived from the canonical
 // registry (never retyped) and ordered alphabetically by acronym so the grid is
-// predictable to scan. `.map()` copies first, so TEAMS itself is never sorted.
-export const NEWS_TEAM_FILTERS = TEAMS.map(({ acronym, emoji }) => ({ acronym, emoji })).sort(
-  (a, b) => a.acronym.localeCompare(b.acronym)
-);
+// predictable to scan. `.filter()` copies first, so TEAMS itself is never sorted.
+//
+// Teams that haven't debuted are left out: their pill could only ever return
+// "No stories match this filter", and for the nearest of them that is four
+// seasons away. Each appears on its own schedule with no code change. Evaluated
+// once at module load, which is fine — the season cannot turn over mid-session.
+export const NEWS_TEAM_FILTERS = TEAMS.filter(t => hasDebuted(t))
+  .map(({ acronym, emoji }) => ({ acronym, emoji }))
+  .sort((a, b) => a.acronym.localeCompare(b.acronym));
 
 // Returns the events array from a scoreboard payload, or null if the response
 // doesn't look like a scoreboard.
