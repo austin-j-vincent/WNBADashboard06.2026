@@ -575,7 +575,20 @@ function buildLeaderTeam(athlete) {
 // we pull one deep pool per load and let the UI page (20 at a time) and filter
 // by team entirely client-side — that keeps the module to a single RapidAPI
 // request per load/refresh no matter how many times "Load More" is pressed.
-const NEWS_POOL_SIZE = 150;
+//
+// How much we ASK for, which is not how much we get. Measured against the live
+// API on 2026-08-23: `limit` is honoured below the server's own ceiling of 50
+// (limit=25 returned exactly 25) and clamped to 50 above it (limit=150 returned
+// 50). So this is deliberately set past that ceiling — we take everything on
+// offer, and if the ceiling is ever raised the extra arrives without a code
+// change. Requesting more costs nothing: it's the same single request either way.
+//
+// 50 stories is roughly the last four days of coverage (~13/day), which is why
+// LeagueNews's MAX_VISIBLE of 60 never binds in practice. That's intentional:
+// MAX_VISIBLE bounds how many rows we'll render, the cap bounds how many exist,
+// and the UI already handles supply < ceiling by hiding "Load More" once
+// everything is shown.
+const NEWS_POOL_REQUEST = 150;
 
 // ESPN serves its images from this CDN, which also hosts a resize service.
 const ESPN_CDN_ORIGIN = 'https://a.espncdn.com';
@@ -590,7 +603,7 @@ export async function fetchLeagueNews() {
   const articles = await probeEndpoints({
     cacheKey: NEWS_ENDPOINT_KEY,
     allCandidates: NEWS_ENDPOINT_CANDIDATES,
-    fillTemplate: t => t.replace('{N}', String(NEWS_POOL_SIZE)),
+    fillTemplate: t => t.replace('{N}', String(NEWS_POOL_REQUEST)),
     extract: extractArticles,
     failPrefix: 'Could not load league news.',
   });
