@@ -245,7 +245,7 @@ async function probeEndpoints({ cacheKey, allCandidates, fillTemplate, extract, 
 // so Connecticut is 2003 (its move from the Orlando Miracle), not 1999, and
 // Portland is 2026 (the revival), not the 2000-2002 original. Teams whose debut
 // is still in the future are registered here ahead of time but are treated as
-// not-yet-existing: see seasonHasDebuted, which keeps them out of news matching
+// not-yet-existing: see hasDebuted, which keeps them out of news matching
 // and out of the filter pills until their season arrives.
 const TEAMS = [
   { acronym: 'ATL', emoji: '💭', location: 'Atlanta', name: 'Dream', aliases: ['ATL'], match: ['atlanta', 'dream'], debutSeason: 2008 },
@@ -265,6 +265,11 @@ const TEAMS = [
   { acronym: 'WAS', emoji: '🔮', location: 'Washington', name: 'Mystics', aliases: ['WAS', 'WSH'], match: ['washington', 'mystics'], debutSeason: 1998 },
 
   // ===== Future expansion, registered ahead of their debut =====
+  // Each `aliases` list leads with the team's own acronym, as every entry above
+  // does. That is load-bearing, not decoration: resolveTeam's first pass is an
+  // exact alias lookup, and a standings entry can arrive carrying an
+  // abbreviation and no usable name at all. Without the acronym in its own
+  // alias list such an entry falls past every pass to the '???'/🏀 fallback.
   // Appended rather than interleaved: resolveTeam returns the FIRST match across
   // its three passes, so keeping these last guarantees resolution of the teams
   // above is unchanged. Pill order is unaffected either way — NEWS_TEAM_FILTERS
@@ -274,8 +279,8 @@ const TEAMS = [
   // Houston is the Connecticut Sun relocating. Both entries deliberately coexist
   // until the move completes; they share no alias and no match keyword, so
   // neither can shadow the other.
-  { acronym: 'HOU', emoji: '☄️', location: 'Houston', name: 'Comets', aliases: ['HSC', 'HTN', 'HSN', 'COM'], match: ['houston', 'comets'], debutSeason: 2027 },
-  { acronym: 'CLE', emoji: '🧜🏾‍♀️', location: 'Cleveland', name: 'Sirens', aliases: ['CLS', 'CVD'], match: ['cleveland', 'sirens'], debutSeason: 2028 },
+  { acronym: 'HOU', emoji: '☄️', location: 'Houston', name: 'Comets', aliases: ['HOU', 'HSC', 'HTN', 'HSN', 'COM'], match: ['houston', 'comets'], debutSeason: 2027 },
+  { acronym: 'CLE', emoji: '🧜🏾‍♀️', location: 'Cleveland', name: 'Sirens', aliases: ['CLE', 'CLS', 'CVD'], match: ['cleveland', 'sirens'], debutSeason: 2028 },
   // Detroit and Philadelphia have no OFFICIALLY announced name yet — Shock (a
   // revival of the 1998-2009 franchise) and Belles are the working assumptions,
   // and both should be reconfirmed before their debut.
@@ -287,8 +292,8 @@ const TEAMS = [
   // case matchWnbaTeam exists to reject. With two keywords the match is safe in
   // any season, which keeps the debut gate a UI concern rather than the only
   // thing standing between the feed and a mis-tagged story.
-  { acronym: 'DET', emoji: '⚡️', location: 'Detroit', name: 'Shock', aliases: ['DTR', 'DRT'], match: ['detroit', 'shock'], debutSeason: 2029 },
-  { acronym: 'PHL', emoji: '🔔', location: 'Philadelphia', name: 'Belles', aliases: ['PHILLY', 'PHI'], match: ['philadelphia', 'belles'], debutSeason: 2030 },
+  { acronym: 'DET', emoji: '⚡️', location: 'Detroit', name: 'Shock', aliases: ['DET', 'DTR', 'DRT'], match: ['detroit', 'shock'], debutSeason: 2029 },
+  { acronym: 'PHL', emoji: '🔔', location: 'Philadelphia', name: 'Belles', aliases: ['PHL', 'PHILLY', 'PHI'], match: ['philadelphia', 'belles'], debutSeason: 2030 },
 ];
 
 // Whether a team is playing yet. Undated entries count as active so a future
