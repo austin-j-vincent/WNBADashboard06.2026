@@ -28,6 +28,13 @@ export default function TodaysGames() {
   }, []);
 
   useEffect(() => {
+    // Fetch on mount. The rule flags the setState calls reachable from here,
+    // but both are no-ops on this path: `loading` is initialised to true and
+    // `error` to null, which is exactly what the load sets them to before
+    // awaiting, so React bails out instead of cascading. Every other caller
+    // (Refresh, a tab click, Try Again) runs from an event handler, where the
+    // rule does not apply.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadGames();
   }, [loadGames]);
 
